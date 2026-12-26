@@ -2,6 +2,7 @@
 #include "config.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -15,8 +16,8 @@ extern "C" {
 #include "Zend/zend_exceptions.h"
 }
 
-#if PHP_VERSION_ID < 80300 || SIZEOF_ZEND_LONG != 8
-#error "ortools requires 64-bit PHP 8.3 or later"
+#if PHP_VERSION_ID < 80400 || SIZEOF_ZEND_LONG != 8
+#error "ortools requires 64-bit PHP 8.4 or later"
 #endif
 
 namespace sat = operations_research::sat;
@@ -41,10 +42,17 @@ struct Conditional {
     int index = -1;
 };
 struct Interval { Token owner; int index = -1; };
-struct Solver { double seconds = 30.0; };
+struct Solver {
+    sat::SatParameters params;
+    Solver() {
+        params.set_max_time_in_seconds(30.0);
+        params.set_num_workers(1);
+    }
+};
 struct Result {
     Token owner;
     sat::CpSolverResponse response;
+    bool hasObjective = false;
     bool feasible() const {
         return response.status() == sat::CpSolverStatus::FEASIBLE ||
                response.status() == sat::CpSolverStatus::OPTIMAL;
@@ -163,6 +171,21 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(enforceArgs, 0, 1, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(limitArgs, 0, 1, IS_VOID, 0)
     ZEND_ARG_TYPE_INFO(0, seconds, IS_DOUBLE, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(workersArgs, 0, 1, IS_VOID, 0)
+    ZEND_ARG_TYPE_INFO(0, workers, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(gapArgs, 0, 1, IS_VOID, 0)
+    ZEND_ARG_TYPE_INFO(0, limit, IS_DOUBLE, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(seedArgs, 0, 1, IS_VOID, 0)
+    ZEND_ARG_TYPE_INFO(0, seed, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(metricArgs, 0, 0, IS_DOUBLE, 1)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(timeArgs, 0, 0, IS_DOUBLE, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(countArgs, 0, 0, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(solveArgs, 0, 1, OrTools\\CpSolverResponse, 0)
     ZEND_ARG_OBJ_INFO(0, model, OrTools\\CpModel, 0)
@@ -512,7 +535,44 @@ PHP_METHOD(CpSolver, setTimeLimit) {
         zend_value_error("Time limit must be finite and positive");
         return;
     }
-    state<Solver>(ZEND_THIS).seconds = seconds;
+    state<Solver>(ZEND_THIS).params.set_max_time_in_seconds(seconds);
+}
+
+PHP_METHOD(CpSolver, setNumWorkers) {
+    zend_long workers;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_LONG(workers)
+    ZEND_PARSE_PARAMETERS_END();
+    // Match CP-SAT 9.15 parameters_validation.cc. Zero selects automatic sizing.
+    if (workers < 0 || workers > 10'000) {
+        zend_value_error("Worker count must be between 0 and 10000");
+        return;
+    }
+    state<Solver>(ZEND_THIS).params.set_num_workers(static_cast<int>(workers));
+}
+
+PHP_METHOD(CpSolver, setRandomSeed) {
+    zend_long seed;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_LONG(seed)
+    ZEND_PARSE_PARAMETERS_END();
+    if (seed < INT32_MIN || seed > INT32_MAX) {
+        zend_value_error("Random seed must fit a signed 32-bit integer");
+        return;
+    }
+    state<Solver>(ZEND_THIS).params.set_random_seed(static_cast<int32_t>(seed));
+}
+
+PHP_METHOD(CpSolver, setRelativeGapLimit) {
+    double limit;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_DOUBLE(limit)
+    ZEND_PARSE_PARAMETERS_END();
+    if (!std::isfinite(limit) || limit < 0) {
+        zend_value_error("Relative gap limit must be finite and non-negative");
+        return;
+    }
+    state<Solver>(ZEND_THIS).params.set_relative_gap_limit(limit);
 }
 
 PHP_METHOD(CpSolver, solve) {
@@ -524,11 +584,10 @@ PHP_METHOD(CpSolver, solve) {
     object_init_ex(return_value, Box<Result>::ce);
     if (EG(exception)) return;
     guarded([&] {
-        sat::SatParameters params;
-        params.set_max_time_in_seconds(state<Solver>(ZEND_THIS).seconds);
-        params.set_num_workers(1);
+        const auto &params = state<Solver>(ZEND_THIS).params;
         auto &result = state<Result>(return_value);
         result.owner = m.owner;
+        result.hasObjective = m.builder->Proto().has_objective();
         result.response = sat::SolveWithParameters(m.builder->Build(), params);
     });
 }
@@ -547,6 +606,55 @@ PHP_METHOD(CpSolverResponse, status) {
 PHP_METHOD(CpSolverResponse, hasSolution) {
     ZEND_PARSE_PARAMETERS_NONE();
     RETURN_BOOL(state<Result>(ZEND_THIS).feasible());
+}
+
+PHP_METHOD(CpSolverResponse, objectiveValue) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    const auto &r = state<Result>(ZEND_THIS);
+    if (!r.hasObjective || !r.feasible()) RETURN_NULL();
+    const double value = r.response.objective_value();
+    RETURN_DOUBLE(value == 0 ? 0.0 : value);
+}
+
+PHP_METHOD(CpSolverResponse, bestObjectiveBound) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    const auto &r = state<Result>(ZEND_THIS);
+    if (!r.hasObjective || !r.feasible()) RETURN_NULL();
+    const double bound = r.response.best_objective_bound();
+    RETURN_DOUBLE(bound == 0 ? 0.0 : bound);
+}
+
+PHP_METHOD(CpSolverResponse, absoluteGap) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    const auto &r = state<Result>(ZEND_THIS);
+    if (!r.hasObjective || !r.feasible()) RETURN_NULL();
+    RETURN_DOUBLE(std::abs(r.response.objective_value() - r.response.best_objective_bound()));
+}
+
+PHP_METHOD(CpSolverResponse, relativeGap) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    const auto &r = state<Result>(ZEND_THIS);
+    if (!r.hasObjective || !r.feasible()) RETURN_NULL();
+    const double value = r.response.objective_value();
+    RETURN_DOUBLE(std::abs(value - r.response.best_objective_bound()) / std::max(1.0, std::abs(value)));
+}
+
+PHP_METHOD(CpSolverResponse, wallTime) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    const auto &r = state<Result>(ZEND_THIS);
+    RETURN_DOUBLE(r.response.wall_time());
+}
+
+PHP_METHOD(CpSolverResponse, numBranches) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    const auto &r = state<Result>(ZEND_THIS);
+    RETURN_LONG(r.response.num_branches());
+}
+
+PHP_METHOD(CpSolverResponse, numConflicts) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    const auto &r = state<Result>(ZEND_THIS);
+    RETURN_LONG(r.response.num_conflicts());
 }
 
 PHP_METHOD(CpSolverResponse, value) {
@@ -588,6 +696,9 @@ const zend_function_entry modelMethods[] = {
 };
 const zend_function_entry solverMethods[] = {
     PHP_ME(CpSolver, setTimeLimit, limitArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolver, setNumWorkers, workersArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolver, setRandomSeed, seedArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolver, setRelativeGapLimit, gapArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolver, solve, solveArgs, ZEND_ACC_PUBLIC)
     PHP_FE_END
 };
@@ -604,6 +715,13 @@ const zend_function_entry resultMethods[] = {
     PHP_ME(Handle, __construct, noArgs, ZEND_ACC_PRIVATE)
     PHP_ME(CpSolverResponse, status, statusArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolverResponse, hasSolution, feasibleArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, objectiveValue, metricArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, bestObjectiveBound, metricArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, absoluteGap, metricArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, relativeGap, metricArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, wallTime, timeArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, numBranches, countArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, numConflicts, countArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolverResponse, value, valueArgs, ZEND_ACC_PUBLIC)
     PHP_FE_END
 };
@@ -631,7 +749,7 @@ extern "C" {
 zend_module_entry ortools_module_entry = {
     STANDARD_MODULE_HEADER,
     "ortools", nullptr, PHP_MINIT(ortools), nullptr, nullptr, nullptr, PHP_MINFO(ortools),
-    "0.2.0", STANDARD_MODULE_PROPERTIES
+    "0.3.0", STANDARD_MODULE_PROPERTIES
 };
 #ifdef COMPILE_DL_ORTOOLS
 ZEND_GET_MODULE(ortools)

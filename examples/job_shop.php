@@ -15,7 +15,7 @@ function sampleJobs(): array
     ];
 }
 
-function schedule(array $jobs, float $seconds = 5.0): array
+function buildJobShop(array $jobs): array
 {
     $model = new CpModel();
     $horizon = 0;
@@ -44,6 +44,12 @@ function schedule(array $jobs, float $seconds = 5.0): array
     }
     $model->minimize($finish);
 
+    return [$model, $finish, $tasks];
+}
+
+function schedule(array $jobs, float $seconds = 5.0): array
+{
+    [$model, $finish, $tasks] = buildJobShop($jobs);
     $solver = new CpSolver();
     $solver->setTimeLimit($seconds);
     $solution = $solver->solve($model);

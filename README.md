@@ -7,7 +7,7 @@ find the earliest time at which every job can finish.
 
 ## Install with PIE
 
-Use [PIE](https://php.github.io/pie/) with 64-bit PHP 8.3 or later, matching
+Use [PIE](https://php.github.io/pie/) with 64-bit PHP 8.4 or later, matching
 development headers and a C++17 compiler. Install the native OR-Tools library
 first. Keep it installed while using the extension.
 
@@ -36,11 +36,11 @@ for the intended installation. To check a build without installing, use
 
 The [Packagist package](https://packagist.org/packages/andreybolonin/ext-ortools)
 provides the PHP extension named `ortools`. Applications using Composer can
-require `"ext-ortools": "^0.2"` to check that the module is loaded.
+require `"ext-ortools": "^0.3"` to check that the module is loaded.
 
 ## Build and test manually
 
-Use 64-bit PHP 8.3+ with matching development headers, phpize, Autoconf, Make
+Use 64-bit PHP 8.4+ with matching development headers, phpize, Autoconf, Make
 and a C++17 compiler. Download the [OR-Tools 9.15 C++ archive](https://github.com/google/or-tools/releases/tag/v9.15)
 for your OS and architecture. Extract it and set SDK to the absolute directory
 containing include/ and lib/. Keep that directory available at runtime.
@@ -126,6 +126,52 @@ This is a one-way implication. A false literal leaves the comparison unrestricte
 In 0.2 the return type of `addGreaterOrEqual()` changes from void to Constraint.
 Existing callers that ignore the return value can continue unchanged.
 
+## Search controls and solution quality
+
+Version 0.3 requires 64-bit PHP 8.4 or newer. PHP 8.3 users can install
+`pie install andreybolonin/ext-ortools:0.2.0`.
+
+```php
+$solver = new OrTools\CpSolver();
+$solver->setTimeLimit(30.0);
+$solver->setNumWorkers(4);
+$solver->setRandomSeed(42);
+$solver->setRelativeGapLimit(0.01);
+$result = $solver->solve($model);
+
+if ($result->relativeGap() !== null) {
+    printf("Objective %.2f, bound %.2f, gap %.2f (%.2f%%)\n",
+        $result->objectiveValue(), $result->bestObjectiveBound(),
+        $result->absoluteGap(), 100 * $result->relativeGap());
+}
+printf("%.3f seconds, %d branches, %d conflicts\n",
+    $result->wallTime(), $result->numBranches(), $result->numConflicts());
+```
+
+- Settings persist across solves on the same solver. The default is one search
+  worker. Zero lets CP-SAT choose. Each PHP process has its own search workers,
+  so account for concurrent requests when choosing a count. A fixed signed
+  32-bit seed cannot guarantee repeatable parallel search.
+- The [relative gap limit](https://github.com/google/or-tools/blob/v9.15/ortools/sat/sat_parameters.proto)
+  defaults to zero. A finite, nonnegative fraction such as 0.01 allows a 1% gap.
+  CP-SAT may report OPTIMAL when this tolerance is met. Check the actual gap
+  before claiming an exact optimum. A time limit can return FEASIBLE sooner.
+- For a minimization the bound is a lower bound. For a maximization it is an
+  upper bound. The absolute gap is the distance between the incumbent objective
+  and this bound. The relative gap divides it by `max(1, abs(objective))`.
+  Adding a constant to the objective can change this ratio. Both values and
+  both gaps are nullable floats and return null for a model without an objective
+  or a response without a solution. Large integers above 2^53 can lose precision
+  in these metrics. Use `value()` for exact integer variable values.
+- Wall time is measured by CP-SAT in seconds. In parallel search, branch and
+  conflict counters describe the first subsolver, as specified by the
+  [response protocol](https://github.com/google/or-tools/blob/v9.15/ortools/sat/cp_model.proto).
+
+Run [solver_stats.php](examples/solver_stats.php) to compare a 20% tolerance
+with exact search on the same job shop. A 12-minute schedule with a bound of
+10 minutes has a 16.67% gap. The exact minimum is 11 minutes. The first
+schedule found may vary with the solver version and search configuration.
+
 ## Semantics and limits
 
 - All times in a model use the same integer unit. Bounds are inclusive.
@@ -133,9 +179,9 @@ Existing callers that ignore the return value can continue unchanged.
   order, constrain the next start to be greater than or equal to the previous end.
 - A variable belongs to one model. Each response is a snapshot and only accepts
   integer variables present at solve time. Native objects cannot be cloned or serialized.
-- OPTIMAL and FEASIBLE both provide values. Only OPTIMAL proves the minimum.
+- OPTIMAL and FEASIBLE both provide values.
   INFEASIBLE, UNKNOWN and MODEL_INVALID have no readable solution.
-- Solving blocks the calling PHP worker. The search uses one worker and defaults
+- Solving blocks the calling PHP worker. The search defaults
   to a 30-second solver limit. The limit excludes PHP model building and result extraction.
   Native allocations can exceed the memory reported by PHP.
 - This prototype supports fixed durations, optional intervals and a single
