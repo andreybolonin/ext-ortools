@@ -13,7 +13,7 @@ jobs:
         os: [ubuntu-24.04]
         php: ['8.3', '8.4', '8.5', '8.6']
         include:
-          - os: macos-latest
+          - os: macos-15
             php: '8.5'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -35,16 +35,15 @@ jobs:
           mkdir sdk
           tar -xzf sdk.tgz --strip-components=1 -C sdk
           echo "ORTOOLS_ROOT=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
-      - name: Allow the runner to install and enable the module without interactive sudo
+      - name: Allow the runner to install the module without interactive sudo
         if: runner.os == 'Linux'
         run: |
-          ini_dir=$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')
-          sudo chown "$(id -u)" "$(php-config --extension-dir)" "$ini_dir"
+          sudo chown "$(id -u)" "$(php-config --extension-dir)"
       - name: Install from the checkout with PIE
         run: |
           pie repository:add path "$PWD"
-          pie install -n 'andreybolonin/ext-ortools:*@dev'
-          php --ri ortools
-          php examples/flexible_job_shop.php
+          pie install -n --skip-enable-extension 'andreybolonin/ext-ortools:*@dev'
+          php -n -d extension=ortools.so --ri ortools
+          php -n -d extension=ortools.so examples/flexible_job_shop.php
       - name: Run tests
         run: NO_INTERACTION=1 REPORT_EXIT_STATUS=1 make test TESTS=tests
