@@ -5,7 +5,40 @@ This experimental extension runs CP-SAT in the PHP process. Its first use case i
 job shop scheduling. Given a route for each job and one machine per operation,
 find the earliest time at which every job can finish.
 
-## Build and test
+## Install with PIE
+
+Use [PIE](https://php.github.io/pie/) with 64-bit PHP 8.3 or later, matching
+development headers and a C++17 compiler. Install the native OR-Tools library
+first. Keep it installed while using the extension.
+
+On macOS with Homebrew:
+
+```sh
+brew install or-tools
+pie install andreybolonin/ext-ortools
+php --ri ortools
+```
+
+On Linux, unpack the [OR-Tools 9.15 C++ SDK](https://github.com/google/or-tools/releases/tag/v9.15)
+for your distribution and architecture into a permanent location. For example,
+if /opt/ortools contains include/ and lib/, run:
+
+```sh
+pie install andreybolonin/ext-ortools
+php --ri ortools
+```
+
+Configure checks an explicit `--with-ortools=/path/to/sdk` first, then
+`ORTOOLS_ROOT`, Homebrew, /usr/local, /usr and /opt/ortools.
+If PIE targets a different PHP version, pass `--with-php-config="$(command -v php-config)"`
+for the intended installation. To check a build without installing, use
+`pie build andreybolonin/ext-ortools`.
+
+The [Packagist package](https://packagist.org/packages/andreybolonin/ext-ortools)
+provides the PHP extension named `ortools`. Applications using Composer can
+require `"ext-ortools": "^0.2"` to check that the module is loaded.
+
+## Build and test manually
 
 Use 64-bit PHP 8.3+ with matching development headers, phpize, Autoconf, Make
 and a C++17 compiler. Download the [OR-Tools 9.15 C++ archive](https://github.com/google/or-tools/releases/tag/v9.15)

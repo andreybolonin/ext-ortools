@@ -38,7 +38,7 @@ jobs:
       - name: Allow the runner to install and enable the module without interactive sudo
         if: runner.os == 'Linux'
         run: |
-          ini_dir=$(php --ini | sed -n 's/^Scan for additional .ini files in: *//p')
+          ini_dir=$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')
           sudo chown "$(id -u)" "$(php-config --extension-dir)" "$ini_dir"
       - name: Install from the checkout with PIE
         run: |
