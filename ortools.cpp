@@ -631,7 +631,7 @@ extern "C" {
 zend_module_entry ortools_module_entry = {
     STANDARD_MODULE_HEADER,
     "ortools", nullptr, PHP_MINIT(ortools), nullptr, nullptr, nullptr, PHP_MINFO(ortools),
-    "0.2.0-dev", STANDARD_MODULE_PROPERTIES
+    "0.2.0", STANDARD_MODULE_PROPERTIES
 };
 #ifdef COMPILE_DL_ORTOOLS
 ZEND_GET_MODULE(ortools)
