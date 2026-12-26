@@ -21,3 +21,5 @@
 /tests/*.out
 /tests/*.php
 /tests/*.sh
+/benchmarks/job_shop
+/benchmarks/__pycache__/

@@ -36,7 +36,7 @@ for the intended installation. To check a build without installing, use
 
 The [Packagist package](https://packagist.org/packages/andreybolonin/ext-ortools)
 provides the PHP extension named `ortools`. Applications using Composer can
-require `"ext-ortools": "^0.3"` to check that the module is loaded.
+require `"ext-ortools": "^0.4"` to check that the module is loaded.
 
 ## Build and test manually
 
@@ -187,6 +187,11 @@ schedule found may vary with the solver version and search configuration.
 - This prototype supports fixed durations, optional intervals and a single
   integer objective. Routing and continuous linear programming are outside
   the current scope. The PHP API can change before a stable release.
+
+## Benchmarks
+
+See the [job shop comparison](benchmarks/README.md) for PHP, Python and C++
+measurements from 100 to 100,000 operations, raw data and reproduction steps.
 
 ## License
 
