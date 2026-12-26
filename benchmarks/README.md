@@ -95,3 +95,27 @@ At the two larger sizes, dispatch happened to match the lower bound. CP-SAT
 returned no incumbent under the configured limit. This combination makes the
 instances useful for measuring model overhead and time to first solution,
 but weak for comparing the quality of competing optimization algorithms.
+
+## Warm starts in v0.5.0
+
+Run `python warm_start.py > /tmp/paired.csv` from this directory and pipe the
+file to `python summarize.py`. The [24 trials](warm_start.csv) use the same
+synthetic inputs, PHP 8.6.1, M2 and OR-Tools 9.15.6755. Each pair alternates
+the starting order. Both models have the same horizon and constraints. Only
+the hinted model receives the dispatch schedule, including every start, end
+and the makespan. Dispatch and its validation run separately in Python.
+These runs intentionally bypass the early return in the warm start example.
+
+| Operations | Dispatch (min) | No hints (min) | Hinted (min) | Solve ms without hints | Solve ms with hints |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 552 | 441 | 441 | 22.35 | 18.69 |
+| 1,000 | 1,908 | 1,872 | 1,907 | 230.86 | 5,000.73 |
+| 10,000 | 15,940 | — | 15,940 | 5,000.83 | 5,969.33 |
+| 100,000 | 155,993 | — | 155,993 | 5,005.19 | 21,493.71 |
+
+Solve times are medians of three trials. At 1,000 operations a hint led to a
+worse result within the same nominal limit. At 10,000 and 100,000, CP-SAT
+returned a feasible plan only with hints. Dispatch had already matched the
+independent lower bound. CP-SAT did not prove that bound during the hinted
+runs. Its internal gap therefore remained positive. The 100,000-operation
+runs also show a substantial overrun of the configured five-second limit.

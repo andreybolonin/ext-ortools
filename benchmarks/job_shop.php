@@ -11,6 +11,13 @@ $ids = $durations = [];
 for ($i = 0; $i < $count; ++$i) {
     [$ids[], $durations[]] = fscanf(STDIN, '%d %d');
 }
+$hinted = ($argv[1] ?? null) === '--hinted';
+if ($hinted) {
+    $from = $to = [];
+    for ($i = 0; $i < $count; ++$i) {
+        [$from[], $to[]] = fscanf(STDIN, '%d %d');
+    }
+}
 $start = hrtime(true);
 $model = new CpModel();
 $finish = $model->newIntVar(0, $horizon);
@@ -35,10 +42,15 @@ foreach ($busy as $intervals) {
     }
 }
 $model->minimize($finish);
+if ($hinted) {
+    $model->addHints($starts, $from);
+    $model->addHints($ends, $to);
+    $model->addHint($finish, max($to));
+}
 $solver = new CpSolver();
 $solver->setNumWorkers(1);
 $solver->setRandomSeed(42);
-$solver->setTimeLimit((float) $argv[1]);
+$solver->setTimeLimit((float) $argv[$argc - 1]);
 $built = hrtime(true);
 $result = $solver->solve($model);
 $solved = hrtime(true);

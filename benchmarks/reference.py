@@ -7,7 +7,7 @@ import sys
 from run import MACHINES, STEPS, generate, validate
 
 
-def reference(ops):
+def dispatch(ops):
     # Dispatch jobs in order of readiness. Append each task to its machine.
     ready = [(0, i) for i in range(0, len(ops), STEPS)]
     free = [0] * MACHINES
@@ -28,7 +28,11 @@ def reference(ops):
     lower = max(longest, max(load))
     cost = max(free)
     validate(ops, io.StringIO("".join(f"{a} {b}\n" for a, b in times)), cost, lower)
-    return lower, cost
+    return lower, cost, times
+
+
+def reference(ops):
+    return dispatch(ops)[:2]
 
 
 if __name__ == "__main__":

@@ -7,6 +7,10 @@
 #include <cstddef>
 #include <memory>
 #include <vector>
+#include <thread>
+#include <unordered_map>
+#include <atomic>
+#include "ortools/sat/model.h"
 #include "ortools/sat/cp_model.h"
 #include "ortools/sat/cp_model_solver.h"
 
@@ -31,6 +35,7 @@ struct Identity {};
 using Token = std::shared_ptr<Identity>;
 struct Model {
     Token owner = std::make_shared<Identity>();
+    std::unordered_map<int, int> hintPositions;
     std::shared_ptr<sat::CpModelBuilder> builder = std::make_shared<sat::CpModelBuilder>();
 };
 struct Integer { Token owner; int index = -1; };
@@ -44,6 +49,8 @@ struct Conditional {
 struct Interval { Token owner; int index = -1; };
 struct Solver {
     sat::SatParameters params;
+    bool observing = false;
+    bool stop = false;
     Solver() {
         params.set_max_time_in_seconds(30.0);
         params.set_num_workers(1);
@@ -187,8 +194,25 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(timeArgs, 0, 0, IS_DOUBLE, 0)
 ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(countArgs, 0, 0, IS_LONG, 0)
 ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(hintArgs, 0, 2, IS_VOID, 0)
+    ZEND_ARG_TYPE_INFO(0, variable, IS_OBJECT, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(hintsArgs, 0, 2, IS_VOID, 0)
+    ZEND_ARG_TYPE_INFO(0, variables, IS_ARRAY, 0)
+    ZEND_ARG_TYPE_INFO(0, values, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(valuesArgs, 0, 1, IS_ARRAY, 0)
+    ZEND_ARG_TYPE_INFO(0, variables, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(voidArgs, 0, 0, IS_VOID, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(deterministicArgs, 0, 1, IS_VOID, 0)
+    ZEND_ARG_TYPE_INFO(0, limit, IS_DOUBLE, 0)
+ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(solveArgs, 0, 1, OrTools\\CpSolverResponse, 0)
     ZEND_ARG_OBJ_INFO(0, model, OrTools\\CpModel, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, onSolution, IS_CALLABLE, 1, "null")
 ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(statusArgs, 0, 0, IS_STRING, 0)
 ZEND_END_ARG_INFO()
@@ -340,6 +364,71 @@ static bool numberAt(HashTable *numbers, size_t i, zend_long &value) {
     }
     value = Z_LVAL_P(z);
     return bounded(value);
+}
+
+static bool validHint(Model &m, Integer &v, zend_long value) {
+    if (!belongs(m, v)) return false;
+    const auto &domain = m.builder->Proto().variables(v.index).domain();
+    for (int i = 0; i + 1 < domain.size(); i += 2) {
+        if (domain.Get(i) <= value && value <= domain.Get(i + 1)) return true;
+    }
+    zend_value_error("Hint outside variable domain");
+    return false;
+}
+
+static void setHint(Model &m, int index, zend_long value) {
+    // CP-SAT rejects repeated indices. Replace the previous value in place.
+    auto *hint = m.builder->MutableProto()->mutable_solution_hint();
+    auto [pos, inserted] = m.hintPositions.emplace(index, hint->vars_size());
+    if (inserted) {
+        hint->add_vars(index);
+        hint->add_values(value);
+    } else {
+        hint->set_values(pos->second, value);
+    }
+}
+
+PHP_METHOD(CpModel, addHint) {
+    zval *z;
+    zend_long value;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_OBJECT(z)
+        Z_PARAM_LONG(value)
+    ZEND_PARSE_PARAMETERS_END();
+    auto &m = state<Model>(ZEND_THIS);
+    auto *v = variable(z);
+    if (!v || !validHint(m, *v, value)) return;
+    guarded([&] { setHint(m, v->index, value); });
+}
+
+PHP_METHOD(CpModel, addHints) {
+    HashTable *vars, *values;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ARRAY_HT(vars)
+        Z_PARAM_ARRAY_HT(values)
+    ZEND_PARSE_PARAMETERS_END();
+    if (!paired(vars, values)) return;
+    auto &m = state<Model>(ZEND_THIS);
+    guarded([&] {
+        std::vector<std::pair<int, zend_long>> batch;
+        batch.reserve(zend_hash_num_elements(vars));
+        zval *z;
+        ZEND_HASH_FOREACH_VAL(vars, z) {
+            ZVAL_DEREF(z);
+            auto *v = variable(z);
+            zend_long value;
+            if (!v || !numberAt(values, batch.size(), value) || !validHint(m, *v, value)) return;
+            batch.emplace_back(v->index, value);
+        } ZEND_HASH_FOREACH_END();
+        for (auto [index, value] : batch) setHint(m, index, value);
+    });
+}
+
+PHP_METHOD(CpModel, clearHints) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    auto &m = state<Model>(ZEND_THIS);
+    m.builder->ClearHints();
+    m.hintPositions.clear();
 }
 
 PHP_METHOD(CpModel, linearExpr) {
@@ -575,21 +664,91 @@ PHP_METHOD(CpSolver, setRelativeGapLimit) {
     state<Solver>(ZEND_THIS).params.set_relative_gap_limit(limit);
 }
 
+PHP_METHOD(CpSolver, setMaxDeterministicTime) {
+    double limit;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_DOUBLE(limit)
+    ZEND_PARSE_PARAMETERS_END();
+    if (!std::isfinite(limit) || limit <= 0) {
+        zend_value_error("Deterministic time limit must be finite and positive");
+        return;
+    }
+    state<Solver>(ZEND_THIS).params.set_max_deterministic_time(limit);
+}
+
+PHP_METHOD(CpSolver, stopSearch) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    auto &solver = state<Solver>(ZEND_THIS);
+    if (solver.observing) solver.stop = true;
+}
+
 PHP_METHOD(CpSolver, solve) {
     zval *model;
-    ZEND_PARSE_PARAMETERS_START(1, 1)
+    zend_fcall_info callback{};
+    zend_fcall_info_cache cache{};
+    ZEND_PARSE_PARAMETERS_START(1, 2)
         Z_PARAM_OBJECT_OF_CLASS(model, Box<Model>::ce)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_FUNC_OR_NULL(callback, cache)
     ZEND_PARSE_PARAMETERS_END();
+    auto &solver = state<Solver>(ZEND_THIS);
+    if (solver.observing) {
+        zend_throw_error(nullptr, "Cannot re-enter an active solver");
+        return;
+    }
+    if (callback.size && solver.params.num_workers() != 1) {
+        zend_value_error("Solution callbacks require exactly one worker");
+        return;
+    }
     auto &m = state<Model>(model);
     object_init_ex(return_value, Box<Result>::ce);
     if (EG(exception)) return;
     guarded([&] {
-        const auto &params = state<Solver>(ZEND_THIS).params;
         auto &result = state<Result>(return_value);
         result.owner = m.owner;
         result.hasObjective = m.builder->Proto().has_objective();
-        result.response = sat::SolveWithParameters(m.builder->Build(), params);
+        if (!callback.size) {
+            result.response = sat::SolveWithParameters(m.builder->Build(), solver.params);
+            return;
+        }
+        // User code may modify the model during the callback.
+        const auto snapshot = m.builder->Build();
+        const auto caller = std::this_thread::get_id();
+        std::atomic<bool> wrongThread{false};
+        sat::Model search;
+        search.Add(sat::NewSatParameters(solver.params));
+        solver.stop = false;
+        search.Add(sat::NewFeasibleSolutionObserver([&](const sat::CpSolverResponse &solution) {
+            if (std::this_thread::get_id() != caller) {
+                wrongThread = true;
+                sat::StopSearch(&search);
+                return;
+            }
+            if (solver.stop || EG(exception)) return;
+            zval arg, retval;
+            ZVAL_UNDEF(&retval);
+            object_init_ex(&arg, Box<Result>::ce);
+            if (!EG(exception)) {
+                state<Result>(&arg) = {result.owner, solution, result.hasObjective};
+                callback.retval = &retval;
+                callback.params = &arg;
+                callback.param_count = 1;
+                zend_call_function(&callback, &cache);
+            }
+            zval_ptr_dtor(&retval);
+            zval_ptr_dtor(&arg);
+            if (solver.stop || EG(exception)) sat::StopSearch(&search);
+        }));
+        solver.observing = true;
+        result.response = sat::SolveCpModel(snapshot, &search);
+        if (wrongThread) zend_throw_error(nullptr, "Cannot invoke PHP on a solver thread");
     });
+    solver.observing = false;
+}
+
+PHP_METHOD(CpSolverResponse, deterministicTime) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    RETURN_DOUBLE(state<Result>(ZEND_THIS).response.deterministic_time());
 }
 
 PHP_METHOD(CpSolverResponse, status) {
@@ -657,27 +816,51 @@ PHP_METHOD(CpSolverResponse, numConflicts) {
     RETURN_LONG(r.response.num_conflicts());
 }
 
+static Integer *solutionVariable(Result &r, zval *z) {
+    auto *v = variable(z);
+    if (!v) return nullptr;
+    if (!r.feasible()) {
+        zend_throw_error(nullptr, "No feasible solution available");
+        return nullptr;
+    }
+    if (r.owner != v->owner || v->index < 0 || v->index >= r.response.solution_size()) {
+        zend_value_error("Variable was not part of this solve");
+        return nullptr;
+    }
+    return v;
+}
+
 PHP_METHOD(CpSolverResponse, value) {
     zval *var;
     ZEND_PARSE_PARAMETERS_START(1, 1)
         Z_PARAM_OBJECT(var)
     ZEND_PARSE_PARAMETERS_END();
     auto &r = state<Result>(ZEND_THIS);
-    auto *handle = variable(var);
-    if (!handle) return;
-    auto &v = *handle;
-    if (!r.feasible()) {
-        zend_throw_error(nullptr, "No feasible solution available");
-        return;
-    }
-    if (r.owner != v.owner || v.index < 0 || v.index >= r.response.solution_size()) {
-        zend_value_error("Variable was not part of this solve");
-        return;
-    }
-    RETURN_LONG(r.response.solution(v.index));
+    auto *v = solutionVariable(r, var);
+    if (!v) return;
+    RETURN_LONG(r.response.solution(v->index));
+}
+
+PHP_METHOD(CpSolverResponse, values) {
+    HashTable *vars;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ARRAY_HT(vars)
+    ZEND_PARSE_PARAMETERS_END();
+    auto &r = state<Result>(ZEND_THIS);
+    array_init_size(return_value, zend_hash_num_elements(vars));
+    zval *z;
+    ZEND_HASH_FOREACH_VAL(vars, z) {
+        ZVAL_DEREF(z);
+        auto *v = solutionVariable(r, z);
+        if (!v) return;
+        add_next_index_long(return_value, r.response.solution(v->index));
+    } ZEND_HASH_FOREACH_END();
 }
 
 const zend_function_entry modelMethods[] = {
+    PHP_ME(CpModel, addHint, hintArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpModel, addHints, hintsArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpModel, clearHints, voidArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpModel, newBoolVar, boolArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpModel, newOptionalIntervalVar, optionalArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpModel, linearExpr, exprArgs, ZEND_ACC_PUBLIC)
@@ -699,6 +882,8 @@ const zend_function_entry solverMethods[] = {
     PHP_ME(CpSolver, setNumWorkers, workersArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolver, setRandomSeed, seedArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolver, setRelativeGapLimit, gapArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolver, setMaxDeterministicTime, deterministicArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolver, stopSearch, voidArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolver, solve, solveArgs, ZEND_ACC_PUBLIC)
     PHP_FE_END
 };
@@ -722,6 +907,8 @@ const zend_function_entry resultMethods[] = {
     PHP_ME(CpSolverResponse, wallTime, timeArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolverResponse, numBranches, countArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolverResponse, numConflicts, countArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, deterministicTime, timeArgs, ZEND_ACC_PUBLIC)
+    PHP_ME(CpSolverResponse, values, valuesArgs, ZEND_ACC_PUBLIC)
     PHP_ME(CpSolverResponse, value, valueArgs, ZEND_ACC_PUBLIC)
     PHP_FE_END
 };
@@ -749,7 +936,7 @@ extern "C" {
 zend_module_entry ortools_module_entry = {
     STANDARD_MODULE_HEADER,
     "ortools", nullptr, PHP_MINIT(ortools), nullptr, nullptr, nullptr, PHP_MINFO(ortools),
-    "0.4.0", STANDARD_MODULE_PROPERTIES
+    "0.5.0", STANDARD_MODULE_PROPERTIES
 };
 #ifdef COMPILE_DL_ORTOOLS
 ZEND_GET_MODULE(ortools)

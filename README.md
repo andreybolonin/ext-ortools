@@ -36,7 +36,7 @@ for the intended installation. To check a build without installing, use
 
 The [Packagist package](https://packagist.org/packages/andreybolonin/ext-ortools)
 provides the PHP extension named `ortools`. Applications using Composer can
-require `"ext-ortools": "^0.4"` to check that the module is loaded.
+require `"ext-ortools": "^0.5"` to check that the module is loaded.
 
 ## Build and test manually
 
@@ -171,6 +171,54 @@ Run [solver_stats.php](examples/solver_stats.php) to compare a 20% tolerance
 with exact search on the same job shop. A 12-minute schedule with a bound of
 10 minutes has a 16.67% gap. The exact minimum is 11 minutes. The first
 schedule found may vary with the solver version and search configuration.
+
+## Warm starts and intermediate solutions
+
+The [warm start example](examples/warm_start.php) accepts a list of existing
+operations, checks route order and machine availability, and keeps the original
+plan unless a verified candidate finishes earlier. If the busiest machine
+or longest route already proves the minimum, it returns immediately. It models
+fixed machines with positive integer durations. Do not apply it to a schedule
+with calendars, setups or other constraints absent from this model.
+
+```php
+$model = new OrTools\CpModel();
+$x = $model->newIntVar(0, 100);
+$y = $model->newIntVar(0, 100);
+$model->addGreaterOrEqual($model->linearExpr([$x, $y]), 30);
+$model->minimize($x);
+$model->addHints([$x, $y], [10, 20]);
+
+$solver = new OrTools\CpSolver();
+$solver->setMaxDeterministicTime(1.0);
+$result = $solver->solve($model, onSolution: function ($current) use ($solver, $x, $y) {
+    [$a, $b] = $current->values([$x, $y]);
+    if ($a <= 5) {
+        $solver->stopSearch();
+    }
+});
+if ($result->hasSolution()) {
+    var_dump($result->values([$x, $y]), $result->deterministicTime());
+}
+```
+
+- Use `addHint($variable, $value)` for a single integer or Boolean variable.
+  `addHints()` takes equal length lists and validates the whole batch before
+  applying it. Values must be integers in each variable's domain (0 or 1 for
+  Booleans). The last hint for a variable wins. Use `clearHints()` to reset.
+  Hints guide search. They do not enforce a constraint or guarantee a solution.
+- `values()` returns a list in iteration order. A solution callback receives a
+  separate response snapshot. It requires exactly one worker and copies the
+  model before solving so changes take effect only on the next solve. Avoid
+  retaining large numbers of snapshots. A callback exception stops the search
+  and propagates to the caller. Reusing the active solver recursively is an error.
+- `stopSearch()` requests a cooperative stop after the current callback returns.
+  Outside an observed solve it has no effect. It cannot interrupt a long phase
+  before the first solution. A solve without a callback still supports parallel
+  search and avoids the observer copy.
+- Deterministic time measures CP-SAT work in solver units. It is independent of
+  wall-clock seconds. Both limits apply when configured. Neither guarantees a
+  hard deadline. See the [paired trials](benchmarks/README.md#warm-starts-in-v050).
 
 ## Semantics and limits
 

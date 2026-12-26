@@ -15,7 +15,7 @@ function sampleJobs(): array
     ];
 }
 
-function buildJobShop(array $jobs): array
+function buildJobShop(array $jobs, ?int $upperBound = null): array
 {
     $model = new CpModel();
     $horizon = 0;
@@ -23,6 +23,7 @@ function buildJobShop(array $jobs): array
         $horizon += array_sum(array_column($job, 1));
     }
 
+    $horizon = $upperBound ?? $horizon;
     $finish = $model->newIntVar(0, $horizon);
     $machines = $tasks = [];
     foreach ($jobs as $j => $job) {
