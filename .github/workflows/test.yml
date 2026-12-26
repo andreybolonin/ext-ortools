@@ -43,7 +43,7 @@ jobs:
         run: |
           pie repository:add path "$PWD"
           pie install -n --skip-enable-extension 'andreybolonin/ext-ortools:*@dev'
-          php -n -d extension=ortools.so --ri ortools
-          php -n -d extension=ortools.so examples/flexible_job_shop.php
+          php -d extension=ortools.so --ri ortools
+          php -d extension=ortools.so examples/flexible_job_shop.php
       - name: Run tests
         run: NO_INTERACTION=1 REPORT_EXIT_STATUS=1 make test TESTS=tests
