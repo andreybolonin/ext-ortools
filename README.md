@@ -59,10 +59,44 @@ if ($result->hasSolution()) {
 }
 ```
 
+## Flexible scheduling
+
+[Run the flexible job shop example](examples/flexible_job_shop.php) with the same
+extension flag. Machine A needs three minutes but is occupied until minute four.
+Machine B takes five minutes and can start at minute one. The optimal choice is
+B, finishing at minute six. Both alternatives share start and end variables.
+
+```php
+$a = $model->newBoolVar();
+$b = $model->newBoolVar();
+$model->addExactlyOne([$a, $b]);
+$fast = $model->newOptionalIntervalVar($start, 3, $end, $a);
+$slow = $model->newOptionalIntervalVar($start, 5, $end, $b);
+$model->addGreaterOrEqual($start, 1)->onlyEnforceIf($b);
+```
+
+An absent interval imposes no timing equation and uses no resources. Always
+check its presence variable before interpreting the endpoints. Read a Boolean
+with `$result->value($b)` to get 0 or 1.
+
+| CpModel method | Meaning |
+| --- | --- |
+| `linearExpr([$x, $b], [3, -2], 5)` | Build an immutable LinearExpr for 3x − 2b + 5. Empty coefficients give unit weights. |
+| `addEquality($left, $right)`, `addLessOrEqual(...)`, `addGreaterOrEqual(...)` | Compare two integer constants, IntVar, BoolVar or LinearExpr operands. Each returns a Constraint. |
+| `addMaxEquality($finish, $ends)` | Set an IntVar to the maximum of a nonempty array of operands. |
+| `addCumulative($intervals, $demands, $capacity)` | Limit the total simultaneous demand. Pass equally sized lists with nonnegative integer demands and a nonnegative integer capacity. |
+| `minimize($expr)`, `maximize($expr)` | Set the objective using any of the comparison operand types. A new objective replaces the previous one. |
+
+Use `Constraint::onlyEnforceIf($literal)` on a linear comparison while the
+model is alive. Repeated calls require all supplied literals to be true.
+This is a one-way implication. A false literal leaves the comparison unrestricted.
+In 0.2 the return type of `addGreaterOrEqual()` changes from void to Constraint.
+Existing callers that ignore the return value can continue unchanged.
+
 ## Semantics and limits
 
 - All times in a model use the same integer unit. Bounds are inclusive.
-  Each interval enforces start + duration = end. To require a particular
+  Each present interval enforces start + duration = end. To require a particular
   order, constrain the next start to be greater than or equal to the previous end.
 - A variable belongs to one model. Each response is a snapshot and only accepts
   integer variables present at solve time. Native objects cannot be cloned or serialized.
@@ -71,8 +105,8 @@ if ($result->hasSolution()) {
 - Solving blocks the calling PHP worker. The search uses one worker and defaults
   to a 30-second solver limit. The limit excludes PHP model building and result extraction.
   Native allocations can exceed the memory reported by PHP.
-- This prototype supports fixed durations, mandatory intervals and a single
-  integer objective. Routing, linear solver APIs and optional intervals are outside
+- This prototype supports fixed durations, optional intervals and a single
+  integer objective. Routing and continuous linear programming are outside
   the current scope. The PHP API can change before a stable release.
 
 ## License
