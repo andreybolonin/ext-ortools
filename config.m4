@@ -10,5 +10,5 @@ if test "$PHP_ORTOOLS" != "no"; then
   PHP_ADD_LIBRARY_WITH_PATH([ortools], [$PHP_ORTOOLS/lib], [ORTOOLS_SHARED_LIBADD])
   PHP_ADD_LIBRARY_WITH_PATH([protobuf], [$PHP_ORTOOLS/lib], [ORTOOLS_SHARED_LIBADD])
   PHP_SUBST([ORTOOLS_SHARED_LIBADD])
-  PHP_NEW_EXTENSION([ortools], [ortools.cpp], [$ext_shared],, [-std=c++17], [yes])
+  PHP_NEW_EXTENSION([ortools], [ortools.cpp], [$ext_shared],, [-std=c++17 -DOR_PROTO_DLL=], [yes])
 fi

@@ -3,6 +3,7 @@
 #endif
 
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <vector>
 #include "ortools/sat/cp_model.h"
@@ -50,7 +51,7 @@ template<class T> struct Box {
     static inline zend_object_handlers handlers;
 
     static Box *from(zend_object *obj) {
-        return reinterpret_cast<Box *>(reinterpret_cast<char *>(obj) - XtOffsetOf(Box, object));
+        return reinterpret_cast<Box *>(reinterpret_cast<char *>(obj) - offsetof(Box, object));
     }
     static zend_object *create(zend_class_entry *entry) {
         auto *box = static_cast<Box *>(zend_object_alloc(sizeof(Box), entry));
@@ -76,7 +77,7 @@ template<class T> struct Box {
         ce->ce_flags |= ZEND_ACC_FINAL | ZEND_ACC_NO_DYNAMIC_PROPERTIES | ZEND_ACC_NOT_SERIALIZABLE;
         ce->create_object = create;
         handlers = *zend_get_std_object_handlers();
-        handlers.offset = XtOffsetOf(Box, object);
+        handlers.offset = offsetof(Box, object);
         handlers.free_obj = destroy;
         handlers.clone_obj = nullptr;
         handlers.compare = zend_objects_not_comparable;
