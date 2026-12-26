@@ -1,0 +1,19 @@
+{
+    "name": "andreybolonin/ext-ortools",
+    "description": "Native PHP bindings for Google OR-Tools CP-SAT scheduling",
+    "type": "php-ext",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.3"
+    },
+    "php-ext": {
+        "extension-name": "ortools",
+        "configure-options": [
+            {
+                "name": "with-ortools",
+                "description": "OR-Tools C++ installation prefix containing include/ and lib/",
+                "needs-value": true
+            }
+        ]
+    }
+}
